@@ -382,6 +382,12 @@ class GaussianSetupDialogPro(QDialog, InputLoadingMixin):
             )
             self.structure_panel.changed.connect(self.update_preview)
             pbc_layout.addWidget(self.structure_panel)
+        else:
+            self.pbc_enable.setEnabled(False)
+            self.pbc_enable.setToolTip(
+                "The periodic structure panel is unavailable because the "
+                "shared periodic modules are not installed."
+            )
         self.pbc_note = QLabel("")
         self.pbc_note.setWordWrap(True)
         self.pbc_note.setVisible(False)
@@ -1015,14 +1021,20 @@ class GaussianSetupDialogPro(QDialog, InputLoadingMixin):
         if pbc is None or not hasattr(self, "pbc_note"):
             return
         note = ""
-        if pbc.isChecked() and checkpoint_geometry(
-            self.keywords_edit.toPlainText()
-        ):
-            note = (
-                "The geometry comes from the checkpoint file, so the cell "
-                "is read from the .chk file and no translation vectors are "
-                "written."
-            )
+        if pbc.isChecked() and getattr(self, "structure_panel", None) is not None:
+            source = checkpoint_geometry(self.keywords_edit.toPlainText())
+            if source == "check":
+                note = (
+                    "The geometry comes from the checkpoint file, so the "
+                    "cell is read from the .chk file and no translation "
+                    "vectors are written."
+                )
+            elif source == "allcheck":
+                note = (
+                    "The geometry comes from the checkpoint file, so "
+                    "neither the PBC keyword nor translation vectors are "
+                    "written."
+                )
         self.pbc_note.setText(note)
         self.pbc_note.setVisible(bool(note))
 
@@ -1062,16 +1074,32 @@ class GaussianSetupDialogPro(QDialog, InputLoadingMixin):
 
         cell = None
         pbc_toggle = getattr(self, "pbc_enable", None)
-        if (
+        pbc_on = (
             pbc_toggle is not None
             and pbc_toggle.isChecked()
-            and geometry_source != "allcheck"
-        ):
+            and getattr(self, "structure_panel", None) is not None
+        )
+        # The cell is built only when a job step actually writes
+        # coordinates from it: a Geom=Check/AllCheck main step reads its
+        # geometry (and cell) from the checkpoint file, so building the
+        # cell for it would only add a failure mode.
+        needs_cell = not geometry_source
+        if pbc_on and not needs_cell:
+            needs_cell = (
+                self.link1_enable.isChecked()
+                and "Copy coordinates" in self.link1_geom_src.currentText()
+                and not checkpoint_geometry(self.link1_route_edit.toPlainText())
+            )
+        if pbc_on and needs_cell:
             try:
                 cell = self.structure_panel.build_cell()
             except Exception as exc:
-                return f"# Error generating coordinates: {exc}"
-            self.structure_panel.refresh_summary(cell)
+                if not geometry_source:
+                    return f"# Error generating coordinates: {exc}"
+                cell = None
+            else:
+                self.structure_panel.refresh_summary(cell)
+        if pbc_on and geometry_source != "allcheck":
             route_line = self._route_with_pbc(route_line)
         lines.append(route_line)
         lines.append("")

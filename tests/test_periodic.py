@@ -263,6 +263,67 @@ class TestPbcCheckpointGeometry(_PeriodicTestCase):
         self.assertIn("checkpoint", dlg.pbc_note.text())
 
 
+class TestPbcMissingPanel(_PeriodicTestCase):
+    def test_checkbox_disabled_and_generation_unaffected(self):
+        with patch.object(main_dialog_mod, "StructurePanel", None):
+            dlg = self._make_dialog(mol=_make_water())
+        self.assertIsNone(dlg.structure_panel)
+        self.assertFalse(dlg.pbc_enable.isEnabled())
+        dlg.pbc_enable.setChecked(True)  # e.g. restored from settings
+        content = dlg.generate_input_content()
+        self.assertNotIn("Error", content)
+        self.assertNotIn("PBC", _route_line(content))
+        self.assertEqual(_tv_lines(content), [])
+
+
+class TestPbcCheckpointCellBuild(_PeriodicTestCase):
+    def test_geom_check_does_not_need_a_cell_source(self):
+        dlg = self._make_dialog(mol=None)
+        dlg.pbc_enable.setChecked(True)
+        dlg.keywords_edit.setPlainText("#P B3LYP/6-31G(d) Geom=Check Guess=Read")
+        content = dlg.generate_input_content()
+        self.assertNotIn("Error", content)
+        self.assertEqual(_route_line(content).split().count("PBC"), 1)
+        self.assertEqual(_tv_lines(content), [])
+
+    def test_geom_allcheck_writes_no_keyword(self):
+        dlg = self._pbc_dialog()
+        dlg.keywords_edit.setPlainText("#P B3LYP/6-31G(d) Geom=AllCheck Guess=Read")
+        content = dlg.generate_input_content()
+        self.assertNotIn("PBC", _route_line(content))
+        self.assertEqual(_tv_lines(content), [])
+        dlg.update_preview()
+        self.assertFalse(dlg.pbc_note.isHidden())
+        self.assertIn("neither the PBC keyword", dlg.pbc_note.text())
+
+
+class TestPbcLink1(_PeriodicTestCase):
+    def _link1_dialog(self, link1_route="#P B3LYP/6-31G(d)"):
+        dlg = self._pbc_dialog()
+        dlg.link1_enable.setChecked(True)
+        dlg.link1_route_edit.setPlainText(link1_route)
+        idx = dlg.link1_geom_src.findText("Copy coordinates")
+        dlg.link1_geom_src.setCurrentIndex(idx)
+        return dlg
+
+    def test_copy_coordinates_link1_gets_cell_and_vectors(self):
+        dlg = self._link1_dialog()
+        content = dlg.generate_input_content()
+        main_part, link1_part = content.split("--Link1--")
+        self.assertEqual(len(_tv_lines(main_part)), 3)
+        link1_route = _route_line(link1_part)
+        self.assertEqual(link1_route.split().count("PBC"), 1)
+        self.assertEqual(len(_tv_lines(link1_part)), 3)
+
+    def test_link1_vectors_follow_the_link1_route_units(self):
+        dlg = self._link1_dialog(link1_route="#P B3LYP/6-31G(d) Units=Bohr")
+        content = dlg.generate_input_content()
+        main_part, link1_part = content.split("--Link1--")
+        main_tv = float(_tv_lines(main_part)[0].split()[1])
+        link1_tv = float(_tv_lines(link1_part)[0].split()[1])
+        self.assertAlmostEqual(link1_tv, main_tv / 0.529177210903, places=3)
+
+
 class TestPbcPersistence(_PeriodicTestCase):
     def test_settings_round_trip(self):
         settings = {}
